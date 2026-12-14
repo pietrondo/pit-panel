@@ -92,3 +92,12 @@ async def test_stop_git_process_terminates_and_drains_child():
     await _stop_git_process(proc)
     proc.terminate.assert_called_once()
     proc.kill.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_host_port_allocator_rejects_panel_port_neighbour():
+    db = AsyncMock()
+    db.execute.return_value = MagicMock(scalars=MagicMock(first=MagicMock(return_value=None)))
+    settings = SimpleNamespace(port=8080)
+    with pytest.raises(ValueError, match="panel port"):
+        await _allocate_host_port(db, 8079, settings)

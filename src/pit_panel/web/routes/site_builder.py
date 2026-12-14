@@ -373,7 +373,7 @@ def render_site_html(
         nav_html = f'<nav class="sb-nav">{"".join(links)}</nav>'
     else:
         nav_html = ""
-    custom_css = str(tree.get("custom_css") or "")[:10000]
+    custom_css = str(tree.get("custom_css") or "")[:10000].replace("<", "\\3c ")
     css_block = f"<style>{custom_css}</style>" if custom_css else ""
     if base_url:
         body = re.sub(r'(src|href)="/(?!/)', rf'\1="{base_url}/', body)

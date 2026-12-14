@@ -281,7 +281,7 @@ async def security_bugs(request: Request, db: AsyncSession = Depends(get_db)):
                 'border-red-200 dark:border-red-800 rounded">\n'
                 '  <div class="flex justify-between items-center mb-2">\n'
                 '    <span class="font-mono text-sm font-bold text-red-700 '
-                f'dark:text-red-400">{app["container"]}</span>\n'
+                f'dark:text-red-400">{__import__("html").escape(str(app["container"]))}</span>\n'
                 '    <span class="text-xs bg-red-200 text-red-800 dark:bg-red-900 '
                 f'dark:text-red-300 px-2 py-0.5 rounded-full">{app["count"]} errori</span>\n'
                 "  </div>\n"

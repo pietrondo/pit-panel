@@ -1,5 +1,6 @@
 """Lynis system audit routes."""
 
+import html
 import json
 
 import aiofiles
@@ -44,7 +45,7 @@ async def security_lynis_report(
             report_data = dict(json.loads(content))
             html_content = (
                 f"<pre class='text-xs text-gray-500 overflow-auto max-h-64'>"
-                f"{json.dumps(report_data, indent=2)}</pre>"
+                f"{html.escape(json.dumps(report_data, indent=2))}</pre>"
             )
             return HTMLResponse(html_content)
     except Exception as e:

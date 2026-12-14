@@ -15,6 +15,23 @@ TEMPLATES_DIR = Path(__file__).parent.parent.parent.parent / "templates-app"
 logger = logging.getLogger(__name__)
 
 _SUBDOMAIN_RE = re.compile(r"^[a-z0-9_][a-z0-9_-]{0,62}$")
+_HOST_SECURITY_RE = re.compile(
+    r"docker\.sock|privileged:\s*true|network_mode:\s*host|pid:\s*host|cap_add:",
+    re.IGNORECASE,
+)
+
+
+def template_requires_admin(stack_type: str) -> bool:
+    """True when a template mounts host resources or gets extra host privileges."""
+    template_dir = TEMPLATES_DIR / stack_type
+    if not template_dir.is_dir():
+        return False
+    for path in template_dir.rglob("*"):
+        if path.is_file() and path.suffix in {".yml", ".yaml", ".tpl"}:
+            with open(path, encoding="utf-8", errors="ignore") as handle:
+                if _HOST_SECURITY_RE.search(handle.read()):
+                    return True
+    return False
 
 
 def _validate_subdomain(subdomain: str) -> str:

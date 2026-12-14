@@ -57,12 +57,23 @@ async def _require_container_access(
         containers = await docker_mgr.ps_all()
     except Exception:
         containers = []
+    matched = None
     for container in containers:
-        cid = container.get("Id", "") or ""
         names = container.get("Names", "") or container.get("Name", "") or ""
-        if (cid and cid.startswith(container_id)) or container_id in names:
-            project = _compose_project(container)
+        if isinstance(names, list):
+            names = ",".join(str(name) for name in names)
+        clean_names = {name.strip().lstrip("/") for name in str(names).split(",") if name.strip()}
+        if container_id.lstrip("/") in clean_names:
+            matched = container
             break
+    if matched is None:
+        for container in containers:
+            cid = container.get("Id", "") or ""
+            if cid and cid.startswith(container_id):
+                matched = container
+                break
+    if matched is not None:
+        project = _compose_project(matched)
     sd = None
     if project:
         result = await db.execute(select(Subdomain).where(Subdomain.subdomain == project))

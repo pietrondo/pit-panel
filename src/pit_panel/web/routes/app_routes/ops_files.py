@@ -392,6 +392,37 @@ async def app_env_get(request: Request, sd_id: int, db: AsyncSession = Depends(g
     )
 
 
+def _validate_managed_ports(
+    env_content: str, sd: Subdomain, settings: object
+) -> str | None:
+    """Keep PORT/PMA_PORT inside the panel-managed range and matching the reservation."""
+    host_port = getattr(sd, "host_port", None)
+    if not isinstance(host_port, int):
+        host_port = None
+    panel_port = getattr(settings, "port", None)
+    if not isinstance(panel_port, int):
+        panel_port = 8080
+    for raw in env_content.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if key not in ("PORT", "PMA_PORT"):
+            continue
+        try:
+            port = int(value.strip().strip('"').strip("'"))
+        except ValueError:
+            return f"{key} must be an integer port"
+        if not 8000 <= port <= 9000 or port == panel_port:
+            return f"{key} must be a managed app port"
+        if host_port is not None:
+            expected = host_port if key == "PORT" else host_port + 1
+            if port != expected:
+                return f"{key} is managed by the panel (expected {expected})"
+    return None
+
+
 @router.post("/apps/{sd_id}/env", response_class=HTMLResponse)
 async def app_env_post(
     request: Request, sd_id: int, env_content: str = Form(...), db: AsyncSession = Depends(get_db)
@@ -410,6 +441,10 @@ async def app_env_post(
 
     settings = get_settings()
     env_path = os.path.join(settings.apps_dir, sd.subdomain, ".env")
+
+    port_error = _validate_managed_ports(env_content, sd, settings)
+    if port_error:
+        return HTMLResponse(port_error, status_code=400)
 
     if any(c in env_content for c in ['"', "'"]):
         return HTMLResponse("Quotes are not allowed to prevent quote evasion.", status_code=400)
@@ -580,6 +615,11 @@ async def app_files_save(
     if ".git" in Path(path).parts:
         return HTMLResponse(
             "<div class='text-red-500'>Git metadata cannot be edited</div>",
+            status_code=403,
+        )
+    if re.fullmatch(r"(docker-)?compose(\..+)?\.ya?ml", Path(path).name.lower()):
+        return HTMLResponse(
+            "<div class='text-red-500'>Compose files cannot be edited here</div>",
             status_code=403,
         )
     target = (app_dir / path.lstrip("/")).resolve()

@@ -959,3 +959,37 @@ async def test_app_wp_fix_url_error_escapes_html(mock_request, mock_db, auth_moc
     assert resp.status_code == 200
     assert b"<img src=x onerror=alert(1)>" not in resp.body
     assert b"&lt;img src=x onerror=alert(1)&gt;" in resp.body
+
+
+@pytest.mark.asyncio
+async def test_get_wp_port_rejects_unmanaged_ports(monkeypatch):
+    from pit_panel.web.routes.app_routes.wordpress import _get_wp_port
+
+    settings = Settings(secret_key="test", port=8080)
+    for bad in ("2019", "8080", "22", "99999"):
+        monkeypatch.setattr(
+            "pit_panel.web.routes.app_routes.wordpress.wp_read_env",
+            lambda x, y, value=bad: {"PORT": value},
+        )
+        assert _get_wp_port(settings, "test") is None
+
+
+@pytest.mark.asyncio
+async def test_app_proxy_service_rejects_unmanaged_port(
+    mock_request, mock_db, auth_mock, monkeypatch
+):
+    mock_sd = Subdomain(id=1, subdomain="test", app_type="wordpress")
+    mock_db.execute = AsyncMock(
+        return_value=MagicMock(scalar_one_or_none=MagicMock(return_value=mock_sd))
+    )
+    settings = Settings(secret_key="test", apps_dir="/apps", port=8080)
+    monkeypatch.setattr(
+        "pit_panel.web.routes.app_routes.wordpress.get_settings", lambda: settings
+    )
+    monkeypatch.setattr(
+        "pit_panel.web.routes.app_routes.wordpress.wp_read_env",
+        lambda a, s: {"PMA_PORT": "2019"},
+    )
+    mock_request.url.path = "/apps/1/proxy/phpmyadmin/"
+    resp = await app_proxy_service(mock_request, 1, "phpmyadmin/", mock_db)
+    assert resp.status_code == 403

@@ -128,11 +128,12 @@ async def debug_logs(
     priority: str = "info",
     token: str = Depends(_verify_token),
 ) -> PlainTextResponse:
-    priority_flag = {"error": "-p", "warning": "-p", "info": ""}
-    flag = priority_flag.get(priority, "")
-    args = ["journalctl", "-u", "pit-panel.service", "-n", str(lines), "--no-pager"]
-    if flag:
-        args.insert(2, flag)
+    priority_level = {"error": "err", "warning": "warning"}.get(priority)
+    lines = max(1, min(int(lines), 2000))
+    args = ["journalctl", "-u", "pit-panel.service"]
+    if priority_level:
+        args += ["-p", priority_level]
+    args += ["-n", str(lines), "--no-pager"]
     body = await _run(args)
     _audit(request, request.url.path, 200)
     return PlainTextResponse(body)

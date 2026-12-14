@@ -55,3 +55,23 @@ def test_lynis_report_file_not_found(client, monkeypatch):
         assert response.status_code == 200
         assert "No audit report found" in response.text
         assert "File not found" in response.text
+
+
+def test_lynis_report_escapes_html(client, monkeypatch):
+    import aiofiles
+
+    class FakeFile:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def read(self):
+            return '{"warnings": ["<script>alert(1)</script>"]}'
+
+    monkeypatch.setattr(aiofiles, "open", lambda *a, **k: FakeFile())
+    response = client.get("/security/lynis/report")
+    assert response.status_code == 200
+    assert "<script>" not in response.text
+    assert "&lt;script&gt;" in response.text

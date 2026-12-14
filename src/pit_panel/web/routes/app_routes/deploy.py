@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from pit_panel.config import get_settings
-from pit_panel.core.app_manager import AppManager
+from pit_panel.core.app_manager import AppManager, template_requires_admin
 from pit_panel.core.caddy import CaddyManager
 from pit_panel.core.docker_ops import DockerManager
 from pit_panel.core.dynu import DynuClient
@@ -57,7 +57,8 @@ async def _allocate_host_port(
     db, requested_port: int, settings, current_subdomain_id: int | None = None
 ) -> int:
     port = int(requested_port)
-    if not 8000 <= port <= 8999 or port == int(getattr(settings, "port", 8080)):
+    panel_port = int(getattr(settings, "port", 8080))
+    if not 8000 <= port <= 8999 or port == panel_port or port + 1 == panel_port:
         raise ValueError("Port must be within the managed range and cannot use the panel port")
     # An app reserves two ports: the WordPress template also binds PORT+1 (phpMyAdmin).
     query = (
@@ -332,6 +333,10 @@ async def app_deploy(
     settings = get_settings()
     mgr = AppManager(settings.apps_dir)
     docker_mgr = DockerManager(settings.apps_dir)
+    if template_requires_admin(stack_type) and not bool(getattr(user, "is_admin", False)):
+        return await _render_apps_error(
+            user, settings, db, "Administrator privileges required", request
+        )
 
     # Resolve subdomain: use existing by ID or create new
     sd, error = await _resolve_subdomain(
@@ -488,6 +493,11 @@ async def app_deploy_from_repo(
     settings = get_settings()
     if not _effective_domain(settings):
         return HTMLResponse('<p class="text-red-500">Base domain not configured</p>')
+    if template_requires_admin(stack_type) and not bool(getattr(user, "is_admin", False)):
+        return HTMLResponse(
+            '<p class="text-red-500">Administrator privileges required</p>',
+            status_code=403,
+        )
 
     # Validate repo_url to prevent command injection via git clone
     if not repo_url or repo_url.startswith("-") or "ext::" in repo_url:

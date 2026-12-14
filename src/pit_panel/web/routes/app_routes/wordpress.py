@@ -27,13 +27,21 @@ from .router import router
 logger = logging.getLogger(__name__)
 
 
+def _port_allowed(settings: Any, port: int) -> bool:
+    panel_port = getattr(settings, "port", 8080)
+    if not isinstance(panel_port, int):
+        panel_port = 8080
+    return 8000 <= port <= 9000 and port != panel_port
+
+
 def _get_wp_port(settings, subdomain: str) -> int | None:
     env = wp_read_env(settings.apps_dir, subdomain)
     port_str = env.get("PORT", "8081")
     try:
-        return int(port_str)
+        port = int(port_str)
     except ValueError:
         return None
+    return port if _port_allowed(settings, port) else None
 
 
 async def _run_wp_cli(settings: Any, subdomain: str, wp_args: list[str]) -> dict[str, Any]:
@@ -405,6 +413,8 @@ async def app_proxy_service(
         target_port = int(port_str)
     except ValueError:
         return Response(f"Invalid port for '{name}'", status_code=500)
+    if not _port_allowed(settings, target_port):
+        return Response(f"Port not allowed for '{name}'", status_code=403)
 
     import httpx
 
@@ -496,7 +506,7 @@ async def app_wp_proxy(request: Request, sd_id: int, path: str, db: AsyncSession
 
     settings = get_settings()
     port = _get_wp_port(settings, sd.subdomain)
-    if not port:
+    if not port or not _port_allowed(settings, port):
         return Response("WordPress port not found", status_code=500)
 
     return await wp_proxy_request(request, port, sd_id)

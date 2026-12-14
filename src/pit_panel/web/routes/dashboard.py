@@ -4,7 +4,6 @@ import asyncio
 import os
 import platform
 import shutil
-import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -78,8 +77,16 @@ def _ram_usage() -> dict[str, Any]:
         return {"total_gb": 0, "used_gb": 0, "pct": 0}
 
 
-_STATS_CACHE: dict[str, tuple[float, Any]] = {}
-MAX_CACHE_SIZE = 100
+async def _subdomain_counts(db: AsyncSession, user: Any) -> Any:
+    query = select(
+        func.count(Subdomain.id).label("total"),
+        func.count(Subdomain.id)
+        .filter(Subdomain.app_type.isnot(None))
+        .label("running"),
+    )
+    if not bool(getattr(user, "is_admin", False)):
+        query = query.where(Subdomain.owner_user_id == user.id)
+    return (await db.execute(query)).first()
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -106,17 +113,7 @@ async def dashboard(request: Request, db: AsyncSession = Depends(get_db)):
             query = query.where(Subdomain.owner_user_id == user.id)
         _subdomains = (await db.execute(query)).scalars().all()
 
-        _row = (
-            await db.execute(
-                select(
-                    func.count(Subdomain.id).label("total"),
-                    func.count(Subdomain.id)
-                    .filter(Subdomain.app_type.isnot(None))
-                    .label("running"),
-                )
-            )
-        ).first()
-
+        _row = await _subdomain_counts(db, user)
         return _subdomains, _row
 
     docker_mgr = DockerManager(settings.apps_dir)
@@ -168,28 +165,7 @@ async def dashboard_stats(request: Request, db: AsyncSession = Depends(get_db)):
     docker_mgr = DockerManager(settings.apps_dir)
 
     async def _fetch_db_data():
-        now = time.monotonic()
-        if "stats_global" in _STATS_CACHE:
-            cached_at, value = _STATS_CACHE["stats_global"]
-            if now - cached_at < 5.0:
-                return value
-
-        row = (
-            await db.execute(
-                select(
-                    func.count(Subdomain.id).label("total"),
-                    func.count(Subdomain.id)
-                    .filter(Subdomain.app_type.isnot(None))
-                    .label("running"),
-                )
-            )
-        ).first()
-
-        if len(_STATS_CACHE) >= MAX_CACHE_SIZE:
-            _STATS_CACHE.clear()
-
-        _STATS_CACHE["stats_global"] = (now, row)
-        return row
+        return await _subdomain_counts(db, user)
 
     # ⚡ Bolt: Execute I/O bound tasks and docker cmds concurrently to prevent event loop blocking
     # Call fast static OS I/O methods synchronously to avoid context-switching overhead

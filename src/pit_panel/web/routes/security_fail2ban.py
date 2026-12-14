@@ -54,7 +54,7 @@ async def security_fail2ban_enable(request: Request, db: AsyncSession = Depends(
             )
         return HTMLResponse(
             f'<span class="text-red-600 text-xs">❌ {jail_escaped}: '
-            f"{stderr.decode().strip()[:100]}</span>"
+            f"{html_mod.escape(stderr.decode().strip()[:100])}</span>"
         )
     except FileNotFoundError:
         return HTMLResponse(
@@ -73,7 +73,9 @@ async def security_fail2ban_enable(request: Request, db: AsyncSession = Depends(
         with contextlib.suppress(Exception):
             if "proc" in locals():
                 proc.kill()
-        return HTMLResponse(f'<span class="text-red-600 text-xs">Error: {e}</span>')
+        return HTMLResponse(
+            f'<span class="text-red-600 text-xs">Error: {html_mod.escape(str(e))}</span>'
+        )
 
 
 @router.get("/security/fail2ban/jail/{jail}", response_class=HTMLResponse)
@@ -97,10 +99,10 @@ async def security_fail2ban_jail(request: Request, jail: str, db: AsyncSession =
     rows = "".join(
         '<div class="flex items-center justify-between py-1.5 px-3 '
         'bg-gray-50 dark:bg-gray-800/50 rounded-lg">'
-        f'<span class="font-mono text-xs">{e["ip"]}</span>'
+        f'<span class="font-mono text-xs">{html_mod.escape(str(e["ip"]))}</span>'
         f'<button class="btn-ghost text-xs text-green-600" '
         f'hx-post="/security/fail2ban/unban" '
-        f'hx-vals=\'{{"jail":"{jail_e}","ip":"{e["ip"]}"}}\' '
+        f'hx-vals=\'{{"jail":"{jail_e}","ip":"{html_mod.escape(str(e["ip"]), quote=True)}"}}\' '
         f'hx-target="closest div" '
         f'hx-swap="outerHTML">Sblocca</button>'
         f"</div>"

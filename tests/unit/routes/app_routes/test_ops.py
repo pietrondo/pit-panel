@@ -370,3 +370,46 @@ def test_env_post_authenticated(client, monkeypatch, tmp_path):
             assert "not allowed" in bad_resp.text.lower()
     finally:
         client.app.dependency_overrides.clear()
+
+
+def test_files_save_rejects_compose_edit(client, monkeypatch, tmp_path):
+    from pit_panel.config import Settings
+
+    sd = _setup_session(client, monkeypatch)
+    app_dir = tmp_path / "apps" / sd.subdomain
+    app_dir.mkdir(parents=True)
+    compose = app_dir / "docker-compose.yml"
+    compose.write_text("services: {}\n")
+
+    settings = Settings(secret_key="test", apps_dir=str(tmp_path / "apps"))
+    monkeypatch.setattr("pit_panel.web.routes.app_routes.ops_files.get_settings", lambda: settings)
+
+    try:
+        resp = client.post(
+            "/apps/1/files/save",
+            data={"path": "docker-compose.yml", "content": "services: {}\n"},
+        )
+        assert resp.status_code == 403
+        assert compose.read_text() == "services: {}\n"
+    finally:
+        client.app.dependency_overrides.clear()
+
+
+def test_env_post_rejects_port_tampering(client, monkeypatch, tmp_path):
+    from pit_panel.config import Settings
+
+    sd = _setup_session(client, monkeypatch)
+    sd.host_port = 8081
+    app_dir = tmp_path / "apps" / sd.subdomain
+    app_dir.mkdir(parents=True)
+
+    settings = Settings(secret_key="test", apps_dir=str(tmp_path / "apps"))
+    monkeypatch.setattr("pit_panel.web.routes.app_routes.ops_files.get_settings", lambda: settings)
+
+    try:
+        for payload in ("PORT=2019\n", "PMA_PORT=8080\n", "PORT=8082\n"):
+            resp = client.post("/apps/1/env", data={"env_content": payload})
+            assert resp.status_code == 400
+        assert not (app_dir / ".env").exists()
+    finally:
+        client.app.dependency_overrides.clear()

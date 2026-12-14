@@ -202,3 +202,15 @@ class TestNotifyFunctions:
         result = await notify_test()
         assert result is True
         mock.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_notify_escapes_html(monkeypatch: pytest.MonkeyPatch) -> None:
+    mock = AsyncMock(return_value=True)
+    monkeypatch.setattr("pit_panel.core.notifier.send_telegram", mock)
+    from pit_panel.core.notifier import notify_login_failed
+
+    await notify_login_failed("<script>x</script>", "1.2.3.4")
+    msg = mock.call_args[0][0]
+    assert "<script>" not in msg
+    assert "&lt;script&gt;" in msg

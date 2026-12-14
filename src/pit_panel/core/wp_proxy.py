@@ -209,21 +209,24 @@ async def proxy_request(
     content = _rewrite_content(content, content_type, prefix)
 
     resp_headers = {}
+    set_cookies: list[str] = []
     for key, value in resp.headers.items():
         kl = key.lower()
         if kl in ("content-encoding", "transfer-encoding", "content-length"):
             continue
         if kl == "set-cookie":
-            # httpx Headers.get_list returns all values for multi-value headers
-            for v in resp.headers.get_list("set-cookie"):
-                resp_headers["set-cookie"] = _fix_cookie_path(v, prefix)
+            for cookie in resp.headers.get_list("set-cookie"):
+                set_cookies.append(_fix_cookie_path(cookie, prefix))
             continue
         if kl == "location":
             value = _fix_location(value, prefix)
         resp_headers[key] = value
 
-    return Response(
+    response = Response(
         content=content,
         status_code=resp.status_code,
         headers=resp_headers,
     )
+    for cookie in set_cookies:
+        response.headers.append("set-cookie", cookie)
+    return response

@@ -328,3 +328,49 @@ async def test_proxy_request_connect_error():
 
     assert response.status_code == 502
     assert response.body == b"WordPress container unreachable"
+
+
+@pytest.mark.asyncio
+async def test_proxy_request_preserves_multiple_set_cookie_headers():
+    import httpx
+    from fastapi import Request
+
+    from pit_panel.core.wp_proxy import proxy_request
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/apps/3/wp/wp-admin/",
+        "query_string": b"",
+        "headers": [(b"host", b"testserver")],
+        "path_params": {"path": "wp-admin/"},
+    }
+    request = Request(scope)
+
+    async def mock_receive():
+        return {"type": "http.request", "body": b""}
+
+    request._receive = mock_receive
+
+    mock_resp = AsyncMock()
+    mock_resp.content = b"ok"
+    mock_resp.headers = httpx.Headers(
+        [
+            ("content-type", "text/html"),
+            ("set-cookie", "a=1; path=/; HttpOnly"),
+            ("set-cookie", "b=2; path=/wp-admin; HttpOnly"),
+        ]
+    )
+    mock_resp.status_code = 200
+    mock_client_instance = AsyncMock()
+    mock_client_instance.request = AsyncMock(return_value=mock_resp)
+    mock_client = AsyncMock()
+    mock_client.__aenter__.return_value = mock_client_instance
+
+    with patch("pit_panel.core.wp_proxy.httpx.AsyncClient", return_value=mock_client):
+        response = await proxy_request(request, 8081, 3)
+
+    cookies = response.headers.getlist("set-cookie")
+    assert len(cookies) == 2
+    assert any(c.startswith("a=1") and "path=/apps/3/wp" in c for c in cookies)
+    assert any(c.startswith("b=2") and "path=/apps/3/wp/wp-admin" in c for c in cookies)

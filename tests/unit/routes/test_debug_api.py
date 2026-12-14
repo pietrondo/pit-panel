@@ -140,7 +140,7 @@ async def test_debug_logs(monkeypatch):
     assert isinstance(res, PlainTextResponse)
     assert res.body == b"logs output"
     mock_run.assert_called_once_with(
-        ["journalctl", "-u", "-p", "pit-panel.service", "-n", "10", "--no-pager"]
+        ["journalctl", "-u", "pit-panel.service", "-p", "err", "-n", "10", "--no-pager"]
     )
 
 
@@ -158,6 +158,20 @@ async def test_debug_logs_info(monkeypatch):
     assert res.body == b"logs output info"
     mock_run.assert_called_once_with(
         ["journalctl", "-u", "pit-panel.service", "-n", "10", "--no-pager"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_debug_logs_warning(monkeypatch):
+    mock_run = AsyncMock(return_value="warn output")
+    monkeypatch.setattr("pit_panel.web.routes.debug_api._run", mock_run)
+
+    from pit_panel.web.routes.debug_api import debug_logs
+
+    mock_req = MagicMock(spec=Request)
+    await debug_logs(mock_req, lines=10, priority="warning", token="tok")
+    mock_run.assert_called_once_with(
+        ["journalctl", "-u", "pit-panel.service", "-p", "warning", "-n", "10", "--no-pager"]
     )
 
 

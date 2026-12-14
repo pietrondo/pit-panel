@@ -427,3 +427,12 @@ class TestSaveRoute:
         assert got["title"] == "Saved"
         assert got["custom_css"] == ".a{color:red}"
         assert got["sections"][0]["style"]["bg"] == "#f8fafc"
+
+
+def test_render_site_html_cannot_break_out_of_style():
+    out = render_site_html(
+        {**SAMPLE_TREE, "custom_css": "body{color:red}</style><script>alert(1)</script>"},
+        "Demo",
+    )
+    assert "<script>alert(1)</script>" not in out
+    assert "</style><script>" not in out

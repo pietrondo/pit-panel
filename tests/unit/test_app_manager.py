@@ -318,3 +318,11 @@ def test_static_nginx_template_denies_dotfiles(tmp_path: Path) -> None:
 
     compose = (result / "docker-compose.yml").read_text()
     assert "./nginx.conf:/etc/nginx/conf.d/default.conf" in compose
+
+
+def test_template_requires_admin_flags_host_mounts():
+    from pit_panel.core.app_manager import template_requires_admin
+
+    assert template_requires_admin("uptime-kuma") is True
+    assert template_requires_admin("wordpress") is False
+    assert template_requires_admin("does-not-exist") is False

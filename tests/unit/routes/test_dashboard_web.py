@@ -11,13 +11,6 @@ from pit_panel.db.models import Base, Subdomain, User
 from pit_panel.web.app import create_app
 
 
-@pytest.fixture(autouse=True)
-def clear_stats_cache() -> None:
-    from pit_panel.web.routes.dashboard import _STATS_CACHE
-
-    _STATS_CACHE.clear()
-
-
 @pytest.fixture
 async def async_client(
     monkeypatch: Any, tmp_path: pathlib.Path
@@ -165,3 +158,39 @@ async def test_dashboard_hides_other_tenants_subdomains(
     assert resp.status_code == 200
     assert "mine.example.com" in resp.text
     assert "other-tenant" not in resp.text
+
+
+@pytest.mark.asyncio
+async def test_stats_hides_other_tenants_counts(
+    async_client: AsyncClient, monkeypatch: Any
+) -> None:
+    tenant = User(id=2, username="tenant", is_admin=False)
+
+    async def mock_get_user(request: Any, db: Any) -> User:
+        return tenant
+
+    monkeypatch.setattr("pit_panel.web.routes.dashboard.get_user", mock_get_user)
+
+    import pit_panel.db.session
+
+    sessionmaker = pit_panel.db.session._sessionmaker
+    assert sessionmaker is not None
+    async with sessionmaker() as db:
+        db.add_all(
+            [
+                Subdomain(subdomain="mine", base_domain="example.com", owner_user_id=2),
+                Subdomain(
+                    subdomain="other",
+                    base_domain="example.com",
+                    owner_user_id=3,
+                    app_type="wordpress",
+                ),
+            ]
+        )
+        await db.commit()
+
+    resp = await async_client.get("/stats")
+    assert resp.status_code == 200
+    # Tenant has 1 subdomain and 0 deployed apps, not the global 2 / 1.
+    assert ">1<" in resp.text
+    assert ">2<" not in resp.text

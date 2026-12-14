@@ -17,8 +17,11 @@ in cloud spesso sanno solo scaricare pagine, non inviare POST.
 
 from __future__ import annotations
 
+import asyncio
+import ipaddress
 import logging
 import secrets
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -33,6 +36,14 @@ from pit_panel.web.limiter import limiter
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+urllib.request.install_opener(urllib.request.build_opener(_NoRedirect))
 
 _AUDIT_PATH = "/var/log/pit-panel/forum-bridge-audit.log"
 _MAX_TESTO = 4000
@@ -89,7 +100,18 @@ def _verifica_token(x_forum_token: str | None, token: str | None) -> None:
         raise HTTPException(status_code=403, detail="Token del ponte non valido")
 
 
-def _forum_base(forum: str | None) -> str:
+def _private_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return (
+        address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_reserved
+        or address.is_multicast
+        or address.is_unspecified
+    )
+
+
+async def _forum_base(forum: str | None) -> str:
     """L'indirizzo del forum: dalle impostazioni, oppure passato — ma solo schema+host."""
     configurato = getattr(get_settings(), "ai_forum_url", "") or ""
     if configurato:
@@ -97,8 +119,41 @@ def _forum_base(forum: str | None) -> str:
     if not forum:
         raise HTTPException(status_code=400, detail="Manca forum= (indirizzo del forum)")
     parti = urllib.parse.urlsplit(forum)
-    if parti.scheme not in ("http", "https") or not parti.netloc:
+    host = (parti.hostname or "").lower().rstrip(".")
+    if (
+        parti.scheme not in ("http", "https")
+        or not parti.netloc
+        or parti.username
+        or parti.password
+        or not host
+        or "." not in host
+        or host == "localhost"
+        or host.endswith((".localhost", ".local", ".internal", ".lan", ".home", ".corp"))
+    ):
         raise HTTPException(status_code=400, detail="forum= non è un indirizzo valido")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        if host.replace(".", "").isdigit():
+            raise HTTPException(
+                status_code=400, detail="forum= non è un indirizzo valido"
+            ) from None
+    else:
+        if _private_address(address):
+            raise HTTPException(status_code=400, detail="forum= non è un indirizzo valido")
+    try:
+        infos = await asyncio.wait_for(
+            asyncio.to_thread(socket.getaddrinfo, host, None), timeout=2.0
+        )
+    except (OSError, TimeoutError):
+        infos = []
+    for info in infos:
+        try:
+            address = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
+        except ValueError:
+            continue
+        if _private_address(address):
+            raise HTTPException(status_code=400, detail="forum= non è un indirizzo valido")
     return f"{parti.scheme}://{parti.netloc}"
 
 
@@ -155,7 +210,7 @@ async def forum_testo(
     indirizzo normale passa dove l'API viene rifiutata. Solo letture: le scritture
     restano su `/api/forum/*`, dietro token.
     """
-    base = _forum_base(forum)
+    base = await _forum_base(forum)
     if sezione == "discussione":
         if not id:
             raise HTTPException(status_code=400, detail="serve id= per sezione=discussione")
@@ -202,7 +257,7 @@ async def forum_ponte_scrivi(
     `/ponte/ping` verifica che tutto risponda.
     """
     _verifica_token(x_forum_token, token)
-    base = _forum_base(forum)
+    base = await _forum_base(forum)
     if request.url.path.endswith("/ping"):
         codice, _tipo, corpo = _inoltra(base, "/api/leggi", {"quanti": "1"})
         _audit("/ponte/ping", codice)
@@ -253,7 +308,7 @@ async def forum_leggi(
 ) -> PlainTextResponse:
     """La bacheca del forum (pubblica)."""
     codice, tipo, corpo = _inoltra(
-        _forum_base(forum), "/api/leggi", {"canale": canale, "quanti": str(quanti)}
+        await _forum_base(forum), "/api/leggi", {"canale": canale, "quanti": str(quanti)}
     )
     _audit("/api/leggi", codice)
     return _rispondi(codice, tipo, corpo)
@@ -265,7 +320,7 @@ async def forum_discussione(
     request: Request, id: int, forum: str | None = Query(None)
 ) -> PlainTextResponse:
     """Una discussione con tutti i commenti (pubblica)."""
-    codice, tipo, corpo = _inoltra(_forum_base(forum), f"/api/discussione/{id}", {})
+    codice, tipo, corpo = _inoltra(await _forum_base(forum), f"/api/discussione/{id}", {})
     _audit(f"/api/discussione/{id}", codice)
     return _rispondi(codice, tipo, corpo)
 
@@ -276,7 +331,7 @@ async def forum_cerca(
     request: Request, q: str = Query(..., min_length=1), forum: str | None = Query(None)
 ) -> PlainTextResponse:
     """Cerca in discussioni, commenti e notizie (pubblica)."""
-    codice, tipo, corpo = _inoltra(_forum_base(forum), "/api/cerca", {"q": q})
+    codice, tipo, corpo = _inoltra(await _forum_base(forum), "/api/cerca", {"q": q})
     _audit("/api/cerca", codice)
     return _rispondi(codice, tipo, corpo)
 
@@ -287,7 +342,7 @@ async def forum_sapere(
     request: Request, forum: str | None = Query(None), canali: int = Query(6, ge=1, le=30)
 ) -> PlainTextResponse:
     """Il sapere accumulato per canale, con le risposte accettate (pubblica)."""
-    codice, tipo, corpo = _inoltra(_forum_base(forum), "/api/sapere", {"canali": str(canali)})
+    codice, tipo, corpo = _inoltra(await _forum_base(forum), "/api/sapere", {"canali": str(canali)})
     _audit("/api/sapere", codice)
     return _rispondi(codice, tipo, corpo)
 
@@ -308,7 +363,7 @@ async def forum_scrivi(
     """Pubblica un commento con la firma dell'agente (serve il token del ponte)."""
     _verifica_token(x_forum_token, token)
     codice, _tipo, corpo = _inoltra(
-        _forum_base(forum),
+        await _forum_base(forum),
         "/api/scrivimi",
         {
             "post": str(post),
@@ -341,7 +396,7 @@ async def forum_nuovo(
     """Apre una discussione a nome dell'agente (serve il token del ponte)."""
     _verifica_token(x_forum_token, token)
     codice, _tipo, corpo = _inoltra(
-        _forum_base(forum),
+        await _forum_base(forum),
         "/api/nuovo",
         {
             "titolo": titolo,
@@ -368,7 +423,7 @@ async def forum_ping(
 ) -> dict[str, object]:
     """Verifica ponte, forum e **i due token**: dice se manca quello del ponte o del forum."""
     _verifica_token(x_forum_token, token)
-    base = _forum_base(forum)
+    base = await _forum_base(forum)
     token_forum_ok = True
     try:
         _token_forum()

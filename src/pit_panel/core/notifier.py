@@ -1,5 +1,6 @@
 """Notification dispatcher — Telegram bot."""
 
+import html
 import logging
 
 import httpx
@@ -30,31 +31,45 @@ async def send_telegram(message: str) -> bool:
         return False
 
 
+def _escape(value: object) -> str:
+    return html.escape(str(value))
+
+
 async def notify_app_backup(subdomain: str, name: str, size: str) -> None:
-    msg = f"<b>📦 Backup created</b>\nApp: {subdomain}\nFile: {name}.tar.gz\nSize: {size}"
+    msg = (
+        f"<b>📦 Backup created</b>\nApp: {_escape(subdomain)}\n"
+        f"File: {_escape(name)}.tar.gz\nSize: {_escape(size)}"
+    )
     await send_telegram(msg)
 
 
 async def notify_app_update(subdomain: str) -> None:
-    await send_telegram(f"<b>🔄 App updated</b>\nApp: {subdomain}")
+    await send_telegram(f"<b>🔄 App updated</b>\nApp: {_escape(subdomain)}")
 
 
 async def notify_app_deploy(subdomain: str, stack: str, fqdn: str) -> None:
     await send_telegram(
-        f"<b>🚀 App deployed</b>\nName: {subdomain}\nStack: {stack}\nURL: https://{fqdn}"
+        f"<b>🚀 App deployed</b>\nName: {_escape(subdomain)}\n"
+        f"Stack: {_escape(stack)}\nURL: https://{_escape(fqdn)}"
     )
 
 
 async def notify_app_delete(subdomain: str, stack: str) -> None:
-    await send_telegram(f"<b>🗑️ App deleted</b>\nName: {subdomain}\nStack: {stack}")
+    await send_telegram(
+        f"<b>🗑️ App deleted</b>\nName: {_escape(subdomain)}\nStack: {_escape(stack)}"
+    )
 
 
 async def notify_login_failed(username: str, ip: str) -> None:
-    await send_telegram(f"<b>⚠️ Failed login</b>\nUser: {username}\nIP: {ip}")
+    await send_telegram(
+        f"<b>⚠️ Failed login</b>\nUser: {_escape(username)}\nIP: {_escape(ip)}"
+    )
 
 
 async def notify_login_success(username: str, ip: str) -> None:
-    await send_telegram(f"<b>🔓 Login success</b>\nUser: {username}\nIP: {ip}")
+    await send_telegram(
+        f"<b>🔓 Login success</b>\nUser: {_escape(username)}\nIP: {_escape(ip)}"
+    )
 
 
 async def notify_ssl_expiring(domains: list[str], days: int) -> None:

@@ -634,3 +634,36 @@ def test_audit_line_120():
     with patch("pathlib.Path.open", m), patch("pathlib.Path.mkdir"):
         _audit("/test", 200)
         m().write.assert_called()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:8080",
+        "http://localhost:8080",
+        "http://169.254.169.254",
+        "http://caddy:2019",
+        "http://10.0.0.5",
+        "https://example.com@127.0.0.1",
+    ],
+)
+def test_forum_base_blocks_ssrf_targets(url):
+    with patch("pit_panel.web.routes.forum_bridge.get_settings") as mock:
+        mock_settings = MagicMock()
+        mock_settings.ai_forum_url = ""
+        mock.return_value = mock_settings
+        response = client.get(f"/forum/leggi?forum={urllib.parse.quote(url, safe='')}")
+        assert response.status_code == 400
+
+
+def test_forum_base_blocks_hostname_resolving_to_loopback(monkeypatch):
+    with patch("pit_panel.web.routes.forum_bridge.get_settings") as mock:
+        mock_settings = MagicMock()
+        mock_settings.ai_forum_url = ""
+        mock.return_value = mock_settings
+        monkeypatch.setattr(
+            "pit_panel.web.routes.forum_bridge.socket.getaddrinfo",
+            lambda *a, **k: [(2, 1, 6, "", ("127.0.0.1", 80))],
+        )
+        response = client.get("/forum/leggi?forum=https://evil.example.com")
+        assert response.status_code == 400
